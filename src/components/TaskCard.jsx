@@ -1,0 +1,68 @@
+import { Calendar, Tag, User } from 'lucide-react'
+import { Badge } from '@/components/ui/Badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
+
+const PRIORITY_VARIANT = { critical: 'critical', high: 'high', medium: 'medium', low: 'low' }
+const STATUS_VARIANT   = { backlog: 'backlog', todo: 'todo', 'in-progress': 'in-progress', review: 'review', done: 'done' }
+const STATUS_LABEL     = { backlog: 'Backlog', todo: 'To Do', 'in-progress': 'In Progress', review: 'Review', done: 'Done' }
+
+export default function TaskCard({ task }) {
+  const isOverdue = task.status !== 'done' && new Date(task.dueDate) < new Date()
+
+  return (
+    <Card className="flex flex-col hover:shadow-md transition-shadow">
+      <CardHeader>
+        <div className="flex items-start justify-between gap-2">
+          <CardTitle className="line-clamp-2 leading-snug">{task.title}</CardTitle>
+          <Badge variant={PRIORITY_VARIANT[task.priority]} className="shrink-0 capitalize">
+            {task.priority}
+          </Badge>
+        </div>
+        <p className="text-xs text-gray-500 line-clamp-2 mt-1">{task.description}</p>
+      </CardHeader>
+
+      <CardContent className="flex flex-col gap-3">
+        {/* Progress bar */}
+        {task.progress > 0 && (
+          <div>
+            <div className="flex justify-between text-xs text-gray-400 mb-1">
+              <span>Progress</span>
+              <span>{task.progress}%</span>
+            </div>
+            <div className="w-full bg-gray-100 rounded-full h-1.5">
+              <div
+                className="bg-indigo-500 h-1.5 rounded-full transition-all"
+                style={{ width: `${task.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Tags */}
+        {task.tags.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap">
+            <Tag className="w-3 h-3 text-gray-400" />
+            {task.tags.map((tag) => (
+              <Badge key={tag} variant="outline">{tag}</Badge>
+            ))}
+          </div>
+        )}
+
+        {/* Footer */}
+        <div className="flex items-center justify-between pt-1 border-t border-gray-100">
+          <Badge variant={STATUS_VARIANT[task.status]}>{STATUS_LABEL[task.status]}</Badge>
+          <div className="flex items-center gap-3 text-xs text-gray-400">
+            <span className="flex items-center gap-1">
+              <User className="w-3 h-3" />
+              {task.assignee.split(' ')[0]}
+            </span>
+            <span className={`flex items-center gap-1 ${isOverdue ? 'text-red-500' : ''}`}>
+              <Calendar className="w-3 h-3" />
+              {task.dueDate}
+            </span>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}

@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle, Info, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const ENV_CONFIG = {
   production: {
@@ -21,10 +21,38 @@ const ENV_CONFIG = {
 
 export default function SystemBanner() {
   const [dismissed, setDismissed] = useState(false)
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+
+  useEffect(() => {
+    function handleOnline() {
+      setIsOnline(true)
+    }
+
+    function handleOffline() {
+      setIsOnline(false)
+    }
+
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   const env     = import.meta.env.VITE_APP_ENV     ?? 'development'
   const version = import.meta.env.VITE_APP_VERSION ?? '1.0.0'
   const appName = import.meta.env.VITE_APP_NAME    ?? 'PulseWorks AI'
+
+  if (!isOnline) {
+    return (
+      <div role="alert" className="w-full flex items-center gap-2 px-4 py-1.5 bg-red-600 text-white">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+        <span className="text-xs font-medium">Internet connection lost. Some features may not work.</span>
+      </div>
+    )
+  }
 
   if (env === 'production' || dismissed) return null
 

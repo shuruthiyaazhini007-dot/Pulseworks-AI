@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import { Server } from 'lucide-react'
 import {
   Bar,
   BarChart,
@@ -12,9 +14,33 @@ import {
   YAxis,
 } from 'recharts'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { ANALYTICS_PRIORITY, ANALYTICS_WEEKLY } from '@/lib/mock-data'
+import { fetchHealth } from '@/lib/api'
+import { ANALYTICS_WEEKLY } from '@/lib/mock-data'
 
 export default function AnalyticsPage({ tasks }) {
+  const [apiStatus, setApiStatus] = useState('Checking API…')
+  const [apiHealthy, setApiHealthy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetchHealth()
+      .then(({ message }) => {
+        if (active) {
+          setApiStatus(message)
+          setApiHealthy(true)
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setApiStatus('API connection failed')
+          setApiHealthy(false)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const byStatus = [
     { name: 'Backlog',     value: tasks.filter((t) => t.status === 'backlog').length,     fill: '#94a3b8' },
     { name: 'To Do',       value: tasks.filter((t) => t.status === 'todo').length,        fill: '#64748b' },
@@ -23,18 +49,25 @@ export default function AnalyticsPage({ tasks }) {
     { name: 'Done',        value: tasks.filter((t) => t.status === 'done').length,        fill: '#10b981' },
   ]
 
-  const avgProgress = Math.round(tasks.reduce((s, t) => s + t.progress, 0) / tasks.length)
-  const completionRate = Math.round((tasks.filter((t) => t.status === 'done').length / tasks.length) * 100)
-
-  // Assignee workload
-  const workload = Object.entries(
-    tasks.reduce((acc, t) => {
-      if (!acc[t.assignee]) acc[t.assignee] = { total: 0, done: 0 }
-      acc[t.assignee].total++
-      if (t.status === 'done') acc[t.assignee].done++
-      return acc
-    }, {}),
-  )
+  const avgProgress = tasks.length
+    ? Math.round(tasks.reduce((sum, task) => sum + task.progress, 0) / tasks.length)
+    : 0
+  const completionRate = tasks.length
+    ? Math.round((tasks.filter((task) => task.status === 'done').length / tasks.length) * 100)
+    : 0
+  const priorityDistribution = [
+    { name: 'Critical', value: tasks.filter((task) => task.priority === 'critical').length, fill: '#ef4444' },
+    { name: 'High', value: tasks.filter((task) => task.priority === 'high').length, fill: '#f97316' },
+    { name: 'Medium', value: tasks.filter((task) => task.priority === 'medium').length, fill: '#eab308' },
+    { name: 'Low', value: tasks.filter((task) => task.priority === 'low').length, fill: '#22c55e' },
+  ]
+  const workload = Object.entries(tasks.reduce((assignees, task) => {
+    const assignee = assignees[task.assignee] ?? { total: 0, done: 0 }
+    assignee.total += 1
+    if (task.status === 'done') assignee.done += 1
+    assignees[task.assignee] = assignee
+    return assignees
+  }, {}))
 
   const tooltipStyle = { borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12 }
 
@@ -62,6 +95,19 @@ export default function AnalyticsPage({ tasks }) {
         ))}
       </div>
 
+      <Card>
+        <CardContent className="flex items-center gap-3 pt-5">
+          <Server className="h-5 w-5 text-indigo-600" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-gray-800">API service</p>
+            <p className={`text-xs ${apiHealthy ? 'text-emerald-600' : 'text-gray-500'}`}>
+              {apiStatus}
+            </p>
+          </div>
+          <span className={`h-2.5 w-2.5 rounded-full ${apiHealthy ? 'bg-emerald-500' : 'bg-gray-300'}`} />
+        </CardContent>
+      </Card>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Weekly activity */}
         <Card>
@@ -88,7 +134,7 @@ export default function AnalyticsPage({ tasks }) {
             <ResponsiveContainer width="100%" height={220}>
               <PieChart>
                 <Pie
-                  data={ANALYTICS_PRIORITY}
+                  data={priorityDistribution}
                   cx="50%"
                   cy="50%"
                   innerRadius={55}
@@ -98,7 +144,7 @@ export default function AnalyticsPage({ tasks }) {
                   label={({ name, value }) => `${name}: ${value}`}
                   labelLine={false}
                 >
-                  {ANALYTICS_PRIORITY.map((entry) => (
+                  {priorityDistribution.map((entry) => (
                     <Cell key={entry.name} fill={entry.fill} />
                   ))}
                 </Pie>
@@ -128,24 +174,25 @@ export default function AnalyticsPage({ tasks }) {
           </CardContent>
         </Card>
 
-        {/* Assignee workload */}
         <Card>
           <CardHeader><CardTitle>Assignee Workload</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-3">
-            {workload.map(([name, { total, done }]) => (
+            {workload.length === 0 ? (
+              <p className="text-sm text-gray-500">No assigned tasks yet.</p>
+            ) : workload.map(([name, counts]) => (
               <div key={name} className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 text-xs font-semibold shrink-0">
-                  {name.split(' ').map((n) => n[0]).join('')}
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
+                  {name.split(' ').map((part) => part[0]).join('').toUpperCase()}
                 </div>
-                <div className="flex-1">
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-gray-700 font-medium">{name}</span>
-                    <span className="text-gray-400">{done}/{total}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1 flex justify-between text-xs">
+                    <span className="truncate font-medium text-gray-700">{name}</span>
+                    <span className="ml-2 text-gray-400">{counts.done}/{counts.total}</span>
                   </div>
-                  <div className="w-full bg-gray-100 rounded-full h-1.5">
+                  <div className="h-1.5 w-full rounded-full bg-gray-100">
                     <div
-                      className="bg-indigo-500 h-1.5 rounded-full"
-                      style={{ width: `${(done / total) * 100}%` }}
+                      className="h-1.5 rounded-full bg-indigo-500"
+                      style={{ width: `${(counts.done / counts.total) * 100}%` }}
                     />
                   </div>
                 </div>

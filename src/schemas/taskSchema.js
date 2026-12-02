@@ -20,4 +20,5 @@ export const taskSchema = z.object({
     .string()
     .refine((d) => !isNaN(Date.parse(d)), { message: 'Enter a valid due date' }),
   tags: z.string().optional(),
+  progress: z.number().int().min(0).max(100).optional(),
 })

@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle, Info, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 const ENV_CONFIG = {

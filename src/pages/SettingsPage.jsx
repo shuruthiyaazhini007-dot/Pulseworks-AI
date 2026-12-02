@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Bell, Save } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
@@ -6,11 +7,30 @@ import { Input } from '@/components/ui/Input'
 export default function SettingsPage() {
   const [apiUrl, setApiUrl] = useState(import.meta.env.VITE_API_BASE_URL ?? '')
   const [saved, setSaved]   = useState(false)
+  const [workspaceName, setWorkspaceName] = useState(
+    () => localStorage.getItem('pulseworks-name') ?? 'PulseWorks AI',
+  )
+  const [notifications, setNotifications] = useState(
+    () => localStorage.getItem('pulseworks-notifications') !== 'false',
+  )
+  const [preferencesSaved, setPreferencesSaved] = useState(false)
+  const [preferencesError, setPreferencesError] = useState('')
 
   function handleSave(e) {
     e.preventDefault()
     setSaved(true)
     setTimeout(() => setSaved(false), 2500)
+  }
+
+  function handleSavePreferences() {
+    setPreferencesError('')
+    try {
+      localStorage.setItem('pulseworks-name', workspaceName.trim())
+      localStorage.setItem('pulseworks-notifications', String(notifications))
+      setPreferencesSaved(true)
+    } catch (error) {
+      setPreferencesError(error.message)
+    }
   }
 
   const envRows = [
@@ -31,6 +51,42 @@ export default function SettingsPage() {
         <h1 className="text-xl font-bold text-gray-900">Settings</h1>
         <p className="text-sm text-gray-500 mt-0.5">Manage workspace configuration and preferences.</p>
       </div>
+
+      <Card>
+        <CardHeader><CardTitle>Workspace Preferences</CardTitle></CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <Input
+            label="Workspace Name"
+            value={workspaceName}
+            onChange={(event) => {
+              setWorkspaceName(event.target.value)
+              setPreferencesSaved(false)
+            }}
+            maxLength={80}
+          />
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={notifications}
+              onChange={(event) => {
+                setNotifications(event.target.checked)
+                setPreferencesSaved(false)
+              }}
+              className="h-4 w-4 accent-indigo-600"
+            />
+            <Bell className="h-4 w-4 text-gray-500" />
+            Enable workspace notifications
+          </label>
+          <div className="flex items-center gap-3">
+            <Button onClick={handleSavePreferences} disabled={!workspaceName.trim()}>
+              <Save className="h-4 w-4" />
+              Save Preferences
+            </Button>
+            {preferencesSaved && <span role="status" className="text-sm font-medium text-emerald-600">Saved</span>}
+          </div>
+          {preferencesError && <p role="alert" className="text-sm text-red-600">{preferencesError}</p>}
+        </CardContent>
+      </Card>
 
       {/* App info */}
       <Card>

@@ -1,12 +1,13 @@
-import { Calendar, Tag, User } from 'lucide-react'
+import { Calendar, Paperclip, Pencil, Tag, Trash2, User } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
+import { getApiAssetUrl } from '@/lib/api'
 
 const PRIORITY_VARIANT = { critical: 'critical', high: 'high', medium: 'medium', low: 'low' }
 const STATUS_VARIANT   = { backlog: 'backlog', todo: 'todo', 'in-progress': 'in-progress', review: 'review', done: 'done' }
 const STATUS_LABEL     = { backlog: 'Backlog', todo: 'To Do', 'in-progress': 'In Progress', review: 'Review', done: 'Done' }
 
-export default function TaskCard({ task }) {
+export default function TaskCard({ task, onEdit, onDelete, onStatusChange }) {
   const isOverdue = task.status !== 'done' && new Date(task.dueDate) < new Date()
 
   return (
@@ -48,6 +49,23 @@ export default function TaskCard({ task }) {
           </div>
         )}
 
+        {task.attachments?.length > 0 && (
+          <div className="flex flex-col gap-1">
+            {task.attachments.map((attachment) => (
+              <a
+                key={attachment.url}
+                href={getApiAssetUrl(attachment.url)}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1 text-xs text-indigo-600 hover:underline"
+              >
+                <Paperclip className="h-3 w-3" />
+                <span className="truncate">{attachment.name}</span>
+              </a>
+            ))}
+          </div>
+        )}
+
         {/* Footer */}
         <div className="flex items-center justify-between pt-1 border-t border-gray-100">
           <Badge variant={STATUS_VARIANT[task.status]}>{STATUS_LABEL[task.status]}</Badge>
@@ -62,6 +80,47 @@ export default function TaskCard({ task }) {
             </span>
           </div>
         </div>
+
+        {(onStatusChange || onEdit || onDelete) && (
+          <div className="flex items-center justify-between gap-2 border-t border-gray-100 pt-2">
+            {onStatusChange ? (
+              <select
+                value={task.status}
+                onChange={(event) => onStatusChange(task.id, event.target.value)}
+                aria-label={`Status for ${task.title}`}
+                className="min-w-0 rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs"
+              >
+                <option value="backlog">Backlog</option>
+                <option value="todo">To Do</option>
+                <option value="in-progress">In Progress</option>
+                <option value="review">Review</option>
+                <option value="done">Done</option>
+              </select>
+            ) : <span />}
+            <div className="flex gap-1">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(task)}
+                  aria-label={`Edit ${task.title}`}
+                  className="rounded-md p-1.5 text-gray-500 hover:bg-indigo-50 hover:text-indigo-600"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(task.id)}
+                  aria-label={`Delete ${task.title}`}
+                  className="rounded-md p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   )

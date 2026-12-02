@@ -1,32 +1,36 @@
-# React + TypeScript + Vite
+# PulseWorks AI
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Run locally
 
-Currently, two official plugins are available:
+Requires Node.js 22.13 or newer. Copy `.env.example` to `.env`, set a unique
+`AUTH_SECRET` (at least 32 characters), then install dependencies and start the
+API and Vite in separate terminals:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm install
+npm run dev:api
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The API listens on port 3000 and stores users and workspace tasks in
+`server/data/pulseworks.sqlite` by default. In development, the existing sample
+tasks are loaded once into an empty database. Authenticated members can create,
+edit, update status, delete, filter, and attach images to tasks. Attachments are
+stored locally in `server/data/uploads`; uploads accept up to five JPEG, PNG,
+WEBP, or GIF files at 5 MB each and require authentication to retrieve.
+
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the server environment to create or
+promote the initial administrator; the password must be at least 12 characters.
+Public registration always assigns the `member` role.
+
+Authentication uses a signed JWT in an HttpOnly, SameSite=Strict cookie. The
+browser never reads or stores the token. Set `APP_ORIGIN` to the exact frontend
+origin when deploying. Production deployments must configure `AUTH_SECRET` and
+use HTTPS so the session cookie is Secure.
+
+## Validation
+
+```sh
+npm run build
+npm run test:api
+```

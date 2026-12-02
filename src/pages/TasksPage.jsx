@@ -15,14 +15,21 @@ const STATUS_COLS = [
 
 const PRIORITIES = ['all', 'critical', 'high', 'medium', 'low']
 
-export default function TasksPage({ tasks, onAdd }) {
+export default function TasksPage({ tasks, loading, onSaveTask, onDeleteTask, onStatusChange }) {
   const [showForm, setShowForm]     = useState(false)
   const [search, setSearch]         = useState('')
   const [filterPriority, setFilter] = useState('all')
+  const [filterStatus, setFilterStatus] = useState('all')
+  const [editingTask, setEditingTask] = useState(null)
 
-  function handleCreate(data) {
-    onAdd(data)
-    setShowForm(false)
+  async function handleSave(data, files) {
+    try {
+      await onSaveTask({ ...data, ...(editingTask ? { id: editingTask.id } : {}) }, files)
+      setShowForm(false)
+      setEditingTask(null)
+    } catch {
+      // The parent displays the API error while keeping the form open for correction.
+    }
   }
 
   const filtered = tasks.filter((t) => {
@@ -30,8 +37,15 @@ export default function TasksPage({ tasks, onAdd }) {
       t.title.toLowerCase().includes(search.toLowerCase()) ||
       t.assignee.toLowerCase().includes(search.toLowerCase())
     const matchPriority = filterPriority === 'all' || t.priority === filterPriority
-    return matchSearch && matchPriority
+    const matchStatus = filterStatus === 'all' || t.status === filterStatus
+    return matchSearch && matchPriority && matchStatus
   })
+
+  const inProgressCount = tasks.filter((task) => task.status === 'in-progress').length
+  const completedCount = tasks.filter((task) => task.status === 'done').length
+  const handleDelete = (id) => {
+    if (window.confirm('Delete this task and its attachments?')) onDeleteTask(id)
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -39,18 +53,45 @@ export default function TasksPage({ tasks, onAdd }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Tasks</h1>
-          <p className="text-sm text-gray-500 mt-0.5">{tasks.length} tasks across all statuses</p>
+          <p className="text-sm text-gray-500 mt-0.5">
+            {loading ? 'Syncing workspace tasks…' : `${tasks.length} tasks across all statuses`}
+          </p>
         </div>
-        <Button onClick={() => setShowForm(true)}>
+        <Button onClick={() => {
+          setEditingTask(null)
+          setShowForm(true)
+        }}>
           <Plus className="w-4 h-4" /> New Task
         </Button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          { label: 'Total tasks', value: tasks.length },
+          { label: 'In progress', value: inProgressCount },
+          { label: 'Completed', value: completedCount },
+        ].map(({ label, value }) => (
+          <Card key={label}>
+            <CardContent className="pt-4">
+              <p className="text-xs text-gray-500">{label}</p>
+              <p className="mt-1 text-2xl font-bold text-gray-900">{value}</p>
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
       {/* Task creation form */}
       {showForm && (
         <Card>
           <CardContent className="pt-5">
-            <TaskCreationForm onSubmit={handleCreate} onCancel={() => setShowForm(false)} />
+            <TaskCreationForm
+              initialData={editingTask}
+              onSubmit={handleSave}
+              onCancel={() => {
+                setShowForm(false)
+                setEditingTask(null)
+              }}
+            />
           </CardContent>
         </Card>
       )}
@@ -80,6 +121,17 @@ export default function TasksPage({ tasks, onAdd }) {
             </Button>
           ))}
         </div>
+        <select
+          value={filterStatus}
+          onChange={(event) => setFilterStatus(event.target.value)}
+          aria-label="Filter by status"
+          className="h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700"
+        >
+          <option value="all">All statuses</option>
+          {STATUS_COLS.map(({ status, label }) => (
+            <option key={status} value={status}>{label}</option>
+          ))}
+        </select>
       </div>
 
       {/* Kanban columns */}
@@ -101,7 +153,18 @@ export default function TasksPage({ tasks, onAdd }) {
                     No tasks
                   </div>
                 ) : (
-                  col.map((task) => <TaskCard key={task.id} task={task} />)
+                  col.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      onEdit={(selectedTask) => {
+                        setEditingTask(selectedTask)
+                        setShowForm(true)
+                      }}
+                      onDelete={handleDelete}
+                      onStatusChange={onStatusChange}
+                    />
+                  ))
                 )}
               </div>
             </div>

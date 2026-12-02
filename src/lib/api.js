@@ -1,30 +1,66 @@
 import axios from 'axios'
 
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
+  baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api',
   timeout: 10_000,
   headers: { 'Content-Type': 'application/json' },
+  withCredentials: true,
 })
 
-// Attach auth token from sessionStorage — never from env vars or source code
-apiClient.interceptors.request.use((config) => {
-  const token = sessionStorage.getItem('auth_token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
-  return config
-})
+export async function fetchTasks() {
+  const { data } = await apiClient.get('/tasks')
+  return data.tasks
+}
 
-// Normalise errors — never leak raw server responses to the UI
+export async function fetchHealth() {
+  const { data } = await apiClient.get('/health')
+  return data
+}
+
+export async function createTask(task) {
+  const { data } = await apiClient.post('/tasks', task)
+  return data.task
+}
+
+export async function updateTask(id, changes) {
+  const { data } = await apiClient.put(`/tasks/${encodeURIComponent(id)}`, changes)
+  return data.task
+}
+
+export async function deleteTask(id) {
+  await apiClient.delete(`/tasks/${encodeURIComponent(id)}`)
+}
+
+export async function uploadTaskAttachments(id, files) {
+  const body = new FormData()
+  files.forEach((file) => body.append('attachments', file))
+  const { data } = await apiClient.post(
+    `/tasks/${encodeURIComponent(id)}/attachments`,
+    body,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  )
+  return data.attachments
+}
+
+export function getApiAssetUrl(path) {
+  const baseURL = new URL(apiClient.defaults.baseURL ?? 'http://localhost:3000/api', window.location.origin)
+  return new URL(path, baseURL).toString()
+}
+
 apiClient.interceptors.response.use(
   (res) => res,
   (err) => {
     if (axios.isAxiosError(err)) {
       const status = err.response?.status ?? 0
-      const message =
+      const serverMessage = err.response?.data?.error
+      const message = typeof serverMessage === 'string' ? serverMessage :
         status === 401 ? 'Unauthorised — please sign in again.'
         : status === 403 ? 'You do not have permission to perform this action.'
         : status >= 500 ? 'A server error occurred. Please try again later.'
         : err.message
-      return Promise.reject(new Error(message))
+      const normalizedError = new Error(message)
+      normalizedError.status = status
+      return Promise.reject(normalizedError)
     }
     return Promise.reject(err)
   },

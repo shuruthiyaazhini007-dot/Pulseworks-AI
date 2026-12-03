@@ -263,3 +263,95 @@ test('task attachments are validated and only available to authenticated users',
   const deletedAttachment = await request(instance, attachments[0].url, { headers })
   assert.equal(deletedAttachment.status, 404)
 })
+
+test('AI task summaries proxy server-side and enforce an authenticated per-user limit', async () => {
+  let upstreamCalls = 0
+  const instance = await startTestServer({
+    openAiApiKey: 'server-only-test-key',
+    aiFetch: async (url, options) => {
+      upstreamCalls += 1
+      assert.equal(url, 'https://api.openai.com/v1/chat/completions')
+      assert.equal(options.headers.Authorization, 'Bearer server-only-test-key')
+      assert.equal(JSON.parse(options.body).messages[1].content.includes('Review database migration'), true)
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'Review the migration and verify the resulting schema.' } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    },
+  })
+  const registration = await request(instance, '/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Summary Member',
+      email: 'summary@example.com',
+      password: 'a-secure-password',
+    }),
+  })
+  const cookie = sessionCookie(registration)
+  const headers = { Cookie: `pulseworks_session=${cookie}` }
+  const createdResponse = await request(instance, '/api/tasks', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      title: 'Review database migration',
+      description: 'Check the migration and verify the resulting task schema.',
+      priority: 'high',
+      status: 'todo',
+      assignee: 'Summary Member',
+      dueDate: '2027-01-15',
+    }),
+  })
+  const { task } = await createdResponse.json()
+
+  const anonymous = await request(instance, `/api/tasks/${task.id}/summarize`, { method: 'POST' })
+  assert.equal(anonymous.status, 401)
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await request(instance, `/api/tasks/${task.id}/summarize`, {
+      method: 'POST',
+      headers,
+    })
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).summary, 'Review the migration and verify the resulting schema.')
+  }
+  const rateLimited = await request(instance, `/api/tasks/${task.id}/summarize`, {
+    method: 'POST',
+    headers,
+  })
+  assert.equal(rateLimited.status, 429)
+  assert.ok(Number(rateLimited.headers.get('retry-after')) > 0)
+  assert.equal(upstreamCalls, 5)
+})
+
+test('AI task summaries report missing server configuration', async () => {
+  const instance = await startTestServer({ openAiApiKey: '' })
+  const registration = await request(instance, '/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Summary Member',
+      email: 'summary-config@example.com',
+      password: 'a-secure-password',
+    }),
+  })
+  const cookie = sessionCookie(registration)
+  const headers = { Cookie: `pulseworks_session=${cookie}` }
+  const createdResponse = await request(instance, '/api/tasks', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      title: 'Review database migration',
+      description: 'Check the migration and verify the resulting task schema.',
+      priority: 'high',
+      status: 'todo',
+      assignee: 'Summary Member',
+      dueDate: '2027-01-15',
+    }),
+  })
+  const { task } = await createdResponse.json()
+
+  const response = await request(instance, `/api/tasks/${task.id}/summarize`, {
+    method: 'POST',
+    headers,
+  })
+  assert.equal(response.status, 503)
+  assert.equal((await response.json()).error, 'AI summarization is not configured on this server.')
+})

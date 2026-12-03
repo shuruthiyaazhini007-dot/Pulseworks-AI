@@ -185,11 +185,11 @@ function validateTask(input, existing = {}) {
   }
 }
 
-function createRateLimiter(maxAttempts, windowMs) {
+function createRateLimiter(maxAttempts, windowMs, getKey = (req) => req.ip) {
   const attempts = new Map()
   return (req, res, next) => {
     const now = Date.now()
-    const key = req.ip
+    const key = getKey(req)
     const current = attempts.get(key)
     if (!current || now - current.startedAt >= windowMs) {
       attempts.set(key, { startedAt: now, count: 1 })
@@ -211,6 +211,9 @@ export function createApp({
   secureCookies = process.env.NODE_ENV === 'production',
   bootstrapAdmin = null,
   seedDemoTasks = process.env.NODE_ENV !== 'production',
+  openAiApiKey = process.env.OPENAI_API_KEY,
+  openAiModel = process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+  aiFetch = fetch,
 } = {}) {
   if (typeof authSecret !== 'string' || authSecret.length < 32) {
     throw new Error('AUTH_SECRET must contain at least 32 characters.')
@@ -342,6 +345,7 @@ export function createApp({
 
   const cookieOptions = `Path=/api; HttpOnly; SameSite=Strict; Max-Age=${SESSION_SECONDS}${secureCookies ? '; Secure' : ''}`
   const sessionLimiter = createRateLimiter(10, 15 * 60 * 1000)
+  const aiSummaryLimiter = createRateLimiter(5, 15 * 60 * 1000, (req) => req.user.id)
   const requireAuth = (req, res, next) => {
     const token = getCookie(req, COOKIE_NAME)
     const userId = token && verifyToken(token, authSecret)
@@ -373,6 +377,71 @@ export function createApp({
     const task = findTaskById.get(req.params.id)
     if (!task) return res.status(404).json({ error: 'Task not found.' })
     return res.json({ task: taskFromRow(task) })
+  })
+
+  app.post('/api/tasks/:id/summarize', requireAuth, aiSummaryLimiter, async (req, res) => {
+    const task = findTaskById.get(req.params.id)
+    if (!task) return res.status(404).json({ error: 'Task not found.' })
+    if (!openAiApiKey) {
+      return res.status(503).json({ error: 'AI summarization is not configured on this server.' })
+    }
+
+    let upstream
+    try {
+      upstream = await aiFetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openAiApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: openAiModel,
+          messages: [
+            {
+              role: 'system',
+              content: 'Summarize the task in 1-2 concise sentences. State the goal and the next actionable step. Do not invent details.',
+            },
+            {
+              role: 'user',
+              content: JSON.stringify({
+                title: task.title,
+                description: task.description,
+                status: task.status,
+                priority: task.priority,
+                assignee: task.assignee,
+                dueDate: task.due_date,
+                progress: task.progress,
+                tags: JSON.parse(task.tags),
+              }),
+            },
+          ],
+          max_tokens: 120,
+          temperature: 0.3,
+        }),
+        signal: AbortSignal.timeout(20_000),
+      })
+    } catch (error) {
+      if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+        return res.status(504).json({ error: 'AI summarization timed out. Please try again.' })
+      }
+      return res.status(502).json({ error: 'The AI summarization service is unavailable.' })
+    }
+
+    if (!upstream.ok) {
+      return res.status(502).json({ error: 'The AI summarization service could not complete the request.' })
+    }
+
+    let result
+    try {
+      result = await upstream.json()
+    } catch {
+      return res.status(502).json({ error: 'The AI summarization service returned an invalid response.' })
+    }
+    const summary = result?.choices?.[0]?.message?.content
+    if (typeof summary !== 'string' || !summary.trim()) {
+      return res.status(502).json({ error: 'The AI summarization service returned an invalid response.' })
+    }
+    return res.json({ summary: summary.trim() })
   })
 
   app.post('/api/tasks', requireAuth, (req, res) => {

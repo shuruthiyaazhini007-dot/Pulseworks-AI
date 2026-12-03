@@ -17,6 +17,15 @@ export async function fetchHealth() {
   return data
 }
 
+export async function summarizeTask(id) {
+  const { data } = await apiClient.post(
+    `/tasks/${encodeURIComponent(id)}/summarize`,
+    null,
+    { timeout: 30_000 },
+  )
+  return data.summary
+}
+
 export async function createTask(task) {
   const { data } = await apiClient.post('/tasks', task)
   return data.task

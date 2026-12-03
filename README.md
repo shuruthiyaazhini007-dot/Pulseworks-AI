@@ -12,6 +12,12 @@ npm run dev:api
 npm run dev
 ```
 
+To enable AI task summaries, set `OPENAI_API_KEY` in the server `.env` file.
+`OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`. The authenticated
+`POST /api/tasks/:id/summarize` route proxies task details to OpenAI without
+exposing the key to the browser and allows up to five summaries per user every
+15 minutes.
+
 The API listens on port 3000 and stores users and workspace tasks in
 `server/data/pulseworks.sqlite` by default. In development, the existing sample
 tasks are loaded once into an empty database. Authenticated members can create,

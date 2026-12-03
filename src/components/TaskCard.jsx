@@ -1,14 +1,35 @@
-import { Calendar, Paperclip, Pencil, Tag, Trash2, User } from 'lucide-react'
+import { Calendar, LoaderCircle, Paperclip, Pencil, Sparkles, Tag, Trash2, User } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { getApiAssetUrl } from '@/lib/api'
+import { getApiAssetUrl, summarizeTask } from '@/lib/api'
 
 const PRIORITY_VARIANT = { critical: 'critical', high: 'high', medium: 'medium', low: 'low' }
 const STATUS_VARIANT   = { backlog: 'backlog', todo: 'todo', 'in-progress': 'in-progress', review: 'review', done: 'done' }
 const STATUS_LABEL     = { backlog: 'Backlog', todo: 'To Do', 'in-progress': 'In Progress', review: 'Review', done: 'Done' }
 
 export default function TaskCard({ task, onEdit, onDelete, onStatusChange }) {
+  const [summary, setSummary] = useState('')
+  const [summaryError, setSummaryError] = useState('')
+  const [summarizing, setSummarizing] = useState(false)
   const isOverdue = task.status !== 'done' && new Date(task.dueDate) < new Date()
+
+  useEffect(() => {
+    setSummary('')
+    setSummaryError('')
+  }, [task.updatedAt, task.title, task.description])
+
+  async function handleSummarize() {
+    setSummarizing(true)
+    setSummaryError('')
+    try {
+      setSummary(await summarizeTask(task.id))
+    } catch (error) {
+      setSummaryError(error.message)
+    } finally {
+      setSummarizing(false)
+    }
+  }
 
   return (
     <Card className="flex flex-col hover:shadow-md transition-shadow">
@@ -23,6 +44,28 @@ export default function TaskCard({ task, onEdit, onDelete, onStatusChange }) {
       </CardHeader>
 
       <CardContent className="flex flex-col gap-3">
+        <div>
+          <button
+            type="button"
+            onClick={handleSummarize}
+            disabled={summarizing}
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+          >
+            {summarizing
+              ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              : <Sparkles className="h-3.5 w-3.5" />}
+            {summarizing ? 'Summarizing…' : summary ? 'Refresh summary' : 'AI summary'}
+          </button>
+          {summary && (
+            <p className="mt-1 rounded-md bg-indigo-50 p-2 text-xs text-indigo-900" aria-live="polite">
+              {summary}
+            </p>
+          )}
+          {summaryError && (
+            <p className="mt-1 text-xs text-red-600" role="alert">{summaryError}</p>
+          )}
+        </div>
+
         {/* Progress bar */}
         {task.progress > 0 && (
           <div>

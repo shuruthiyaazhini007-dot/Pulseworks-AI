@@ -15,6 +15,7 @@ import AnalyticsPage from '@/pages/AnalyticsPage'
 import DashboardPage from '@/pages/DashboardPage'
 import SettingsPage from '@/pages/SettingsPage'
 import TasksPage from '@/pages/TasksPage'
+import WorkspaceLivePage from '@/pages/WorkspaceLivePage'
 
 export default function App() {
   const [tasks, setTasks] = useState([])
@@ -188,6 +189,7 @@ export default function App() {
             />
           )}
           {page === 'analytics' && <AnalyticsPage tasks={tasks} />}
+          {page === 'workspace-live' && <WorkspaceLivePage />}
           {page === 'settings'  && <SettingsPage />}
           {page === 'admin' && user.role === 'admin' && <AdminPage />}
         </main>

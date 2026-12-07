@@ -1,4 +1,4 @@
-import { BarChart2, CheckSquare, ChevronLeft, ChevronRight, LayoutDashboard, Settings, ShieldCheck } from 'lucide-react'
+import { Activity, BarChart2, CheckSquare, ChevronLeft, ChevronRight, LayoutDashboard, Settings, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { label: 'Dashboard', icon: LayoutDashboard, page: 'dashboard' },
   { label: 'Tasks',     icon: CheckSquare,     page: 'tasks'     },
   { label: 'Analytics', icon: BarChart2,        page: 'analytics' },
+  { label: 'Workspace Live', icon: Activity,    page: 'workspace-live' },
   { label: 'Settings',  icon: Settings,         page: 'settings'  },
 ]
 

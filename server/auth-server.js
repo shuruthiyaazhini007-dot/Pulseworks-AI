@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback, scryptSync, createHmac, timingSafeEqual } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -9,6 +10,7 @@ import express from 'express'
 import { DatabaseSync } from 'node:sqlite'
 import multer from 'multer'
 import { MOCK_TASKS } from '../src/lib/mock-data.js'
+import { initializeWorkspaceSocket } from './workspace-socket.js'
 
 const scrypt = promisify(scryptCallback)
 const COOKIE_NAME = 'pulseworks_session'
@@ -324,6 +326,7 @@ export function createApp({
   const app = express()
   app.disable('x-powered-by')
   app.locals.database = database
+  app.locals.workspaceEvents = new EventEmitter()
   app.use((req, res, next) => {
     const origin = req.get('Origin')
     if (origin && !isAllowedOrigin(origin, appOrigin)) {
@@ -348,13 +351,16 @@ export function createApp({
   const aiSummaryLimiter = createRateLimiter(5, 15 * 60 * 1000, (req) => req.user.id)
   const requireAuth = (req, res, next) => {
     const token = getCookie(req, COOKIE_NAME)
-    const userId = token && verifyToken(token, authSecret)
-    const user = userId && database.prepare(
-      'SELECT id, name, email, role FROM users WHERE id = ?',
-    ).get(userId)
+    const user = app.locals.getSessionUser(token)
     if (!user) return res.status(401).json({ error: 'Authentication required.' })
     req.user = user
     return next()
+  }
+  app.locals.getSessionUser = (token) => {
+    const userId = token && verifyToken(token, authSecret)
+    return userId && database.prepare(
+      'SELECT id, name, email, role FROM users WHERE id = ?',
+    ).get(userId)
   }
   const requireAdmin = (req, res, next) => {
     if (req.user.role !== 'admin') {
@@ -460,7 +466,12 @@ export function createApp({
       JSON.stringify(task.tags),
       task.progress,
     )
-    return res.status(201).json({ task: taskFromRow(findTaskById.get(id)) })
+    const savedTask = taskFromRow(findTaskById.get(id))
+    app.locals.workspaceEvents.emit('activity:update', {
+      message: `Task "${savedTask.title}" was created by ${req.user.name}`,
+      timestamp: new Date().toISOString(),
+    })
+    return res.status(201).json({ task: savedTask })
   })
 
   app.put('/api/tasks/:id', requireAuth, (req, res) => {
@@ -486,7 +497,12 @@ export function createApp({
       task.progress,
       req.params.id,
     )
-    return res.json({ task: taskFromRow(findTaskById.get(req.params.id)) })
+    const savedTask = taskFromRow(findTaskById.get(req.params.id))
+    app.locals.workspaceEvents.emit('activity:update', {
+      message: `Task "${savedTask.title}" was updated by ${req.user.name}`,
+      timestamp: new Date().toISOString(),
+    })
+    return res.json({ task: savedTask })
   })
 
   app.delete('/api/tasks/:id', requireAuth, async (req, res) => {
@@ -503,6 +519,10 @@ export function createApp({
       }
     }
     database.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id)
+    app.locals.workspaceEvents.emit('activity:update', {
+      message: `Task "${task.title}" was deleted by ${req.user.name}`,
+      timestamp: new Date().toISOString(),
+    })
     return res.sendStatus(204)
   })
 
@@ -534,6 +554,10 @@ export function createApp({
       const attachments = [...taskFromRow(existingRow).attachments, ...newAttachments]
       database.prepare('UPDATE tasks SET attachments = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
         .run(JSON.stringify(attachments), req.params.id)
+      app.locals.workspaceEvents.emit('activity:update', {
+        message: `Attachments were added to task "${existingRow.title}" by ${req.user.name}`,
+        timestamp: new Date().toISOString(),
+      })
       return res.status(201).json({ attachments })
     } catch (error) {
       await Promise.all(savedPaths.map(async (filePath) => {
@@ -648,17 +672,20 @@ function startServer() {
   const bootstrapAdmin = hasAdminEmail
     ? { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }
     : null
-  const app = createApp({ bootstrapAdmin })
+  const appOrigin = process.env.APP_ORIGIN ?? 'http://localhost:5173'
+  const app = createApp({ bootstrapAdmin, appOrigin })
   if (!process.env.AUTH_SECRET) {
     console.warn('AUTH_SECRET is unset; a temporary development secret will be used.')
   }
   const port = Number(process.env.PORT ?? 3000)
   const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1')
-  const server = createServer(app).listen(port, host, () => {
+  const server = createServer(app)
+  const io = initializeWorkspaceSocket(server, app, appOrigin)
+  server.listen(port, host, () => {
     console.info(`Pulseworks auth API listening on port ${port}.`)
   })
   const shutdown = () => {
-    server.close(() => {
+    io.close(() => {
       app.locals.database.close()
       process.exit(0)
     })

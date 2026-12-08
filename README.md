@@ -34,9 +34,17 @@ browser never reads or stores the token. Set `APP_ORIGIN` to the exact frontend
 origin when deploying. Production deployments must configure `AUTH_SECRET` and
 use HTTPS so the session cookie is Secure.
 
+The Workspace Live page uses the authenticated Socket.IO connection at
+`/api/socket.io` for workspace chat and task activity updates. Chat messages are
+ephemeral and are delivered to currently connected members. The dashboard also
+includes sample project cards and an activity preview; these previews are not
+stored workspace records.
+
 ## Validation
 
 ```sh
 npm run build
 npm run test:api
+npm run test:jest
+npm audit
 ```

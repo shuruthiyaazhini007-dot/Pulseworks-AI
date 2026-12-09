@@ -10,9 +10,9 @@ describe('Auth and task CRUD routes', () => {
   let app
   let cookie
 
-  beforeAll(() => {
+  beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), 'pulseworks-jest-'))
-    app = createApp({
+    app = await createApp({
       databasePath: join(directory, 'jest.sqlite'),
       authSecret: 'jest-secret-with-more-than-thirty-two-characters',
       appOrigin: 'http://localhost:5173',
@@ -20,8 +20,8 @@ describe('Auth and task CRUD routes', () => {
     })
   })
 
-  afterAll(() => {
-    app.locals.database.close()
+  afterAll(async () => {
+    await app.locals.database.close()
     rmSync(directory, { recursive: true, force: true })
   })
 

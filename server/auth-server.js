@@ -1,15 +1,14 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback, scryptSync, createHmac, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdirSync } from 'node:fs'
 import { unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import express from 'express'
-import { DatabaseSync } from 'node:sqlite'
 import multer from 'multer'
 import { MOCK_TASKS } from '../src/lib/mock-data.js'
+import { connectDatabase } from './database.js'
 import { initializeWorkspaceSocket } from './workspace-socket.js'
 
 const scrypt = promisify(scryptCallback)
@@ -206,8 +205,10 @@ function createRateLimiter(maxAttempts, windowMs, getKey = (req) => req.ip) {
   }
 }
 
-export function createApp({
+export async function createApp({
   databasePath = process.env.DATABASE_PATH ?? 'server/data/pulseworks.sqlite',
+  mongoUri = process.env.MONGODB_URI,
+  databaseName = process.env.MONGODB_DATABASE ?? 'pulseworks',
   authSecret = process.env.AUTH_SECRET ?? randomBytes(32).toString('hex'),
   appOrigin = process.env.APP_ORIGIN ?? 'http://localhost:5173',
   secureCookies = process.env.NODE_ENV === 'production',
@@ -222,7 +223,11 @@ export function createApp({
   }
   try {
     const parsedOrigin = new URL(appOrigin)
-    if (!['http:', 'https:'].includes(parsedOrigin.protocol) || parsedOrigin.origin !== appOrigin) {
+    if (
+      !['http:', 'https:'].includes(parsedOrigin.protocol) ||
+      parsedOrigin.origin !== appOrigin ||
+      (process.env.NODE_ENV === 'production' && parsedOrigin.protocol !== 'https:')
+    ) {
       throw new Error()
     }
   } catch {
@@ -237,100 +242,67 @@ export function createApp({
     throw new Error('Bootstrap admin requires a valid email and a password of at least 12 characters.')
   }
 
-  const resolvedDatabasePath = resolve(databasePath)
-  mkdirSync(dirname(resolvedDatabasePath), { recursive: true })
-  if (process.platform !== 'win32') chmodSync(dirname(resolvedDatabasePath), 0o700)
-  const uploadsDirectory = resolve(dirname(resolvedDatabasePath), 'uploads')
-  mkdirSync(uploadsDirectory, { recursive: true })
-  if (process.platform !== 'win32') chmodSync(uploadsDirectory, 0o700)
-  const database = new DatabaseSync(resolvedDatabasePath)
-  if (process.platform !== 'win32') chmodSync(resolvedDatabasePath, 0o600)
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `)
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS tasks (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL,
-      priority TEXT NOT NULL CHECK (priority IN ('critical', 'high', 'medium', 'low')),
-      status TEXT NOT NULL CHECK (status IN ('backlog', 'todo', 'in-progress', 'review', 'done')),
-      assignee TEXT NOT NULL,
-      due_date TEXT NOT NULL,
-      tags TEXT NOT NULL DEFAULT '[]',
-      progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
-      attachments TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS app_metadata (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `)
-
-  const findByEmail = database.prepare('SELECT * FROM users WHERE email = ?')
-  const insertUser = database.prepare(
-    'INSERT INTO users (id, name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)',
-  )
-  const insertTask = database.prepare(`
-    INSERT INTO tasks (id, title, description, priority, status, assignee, due_date, tags, progress)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `)
-  const seededTasks = database.prepare('SELECT value FROM app_metadata WHERE key = ?').get('demo_tasks_seeded')
+  const database = await connectDatabase({ databasePath, mongoUri, databaseName })
+  const uploadsDirectory = database.uploadsDirectory
+  const seededTasks = await database.hasSeededTasks()
   if (seedDemoTasks && !seededTasks) {
-    const taskCount = database.prepare('SELECT COUNT(*) AS count FROM tasks').get().count
+    const taskCount = await database.countTasks()
     if (taskCount === 0) {
       for (const task of MOCK_TASKS) {
-        insertTask.run(
-          task.id,
-          task.title,
-          task.description,
-          task.priority,
-          task.status,
-          task.assignee,
-          task.dueDate,
-          JSON.stringify(task.tags),
-          task.progress,
-        )
+        await database.insertTask({
+          id: task.id,
+          title: task.title,
+          description: task.description,
+          priority: task.priority,
+          status: task.status,
+          assignee: task.assignee,
+          due_date: task.dueDate,
+          tags: JSON.stringify(task.tags),
+          progress: task.progress,
+        })
       }
     }
-    database.prepare('INSERT INTO app_metadata (key, value) VALUES (?, ?)').run('demo_tasks_seeded', 'true')
+    await database.markTasksSeeded()
   }
 
   if (bootstrapAdmin) {
     const email = bootstrapAdmin.email.trim().toLowerCase()
-    const existing = findByEmail.get(email)
+    const existing = await database.findUserByEmail(email)
     if (existing) {
-      database.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(existing.id)
+      await database.promoteUser(existing.id)
     } else {
       const salt = randomBytes(16)
       const saltedHash = scryptSync(bootstrapAdmin.password, salt, 64)
-      insertUser.run(
-        randomBytes(16).toString('hex'),
-        'Workspace Admin',
+      await database.insertUser({
+        id: randomBytes(16).toString('hex'),
+        name: 'Workspace Admin',
         email,
-        `${salt.toString('base64url')}:${saltedHash.toString('base64url')}`,
-        'admin',
-      )
+        password_hash: `${salt.toString('base64url')}:${saltedHash.toString('base64url')}`,
+        role: 'admin',
+      })
     }
   }
 
   const app = express()
   app.disable('x-powered-by')
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1)
   app.locals.database = database
   app.locals.workspaceEvents = new EventEmitter()
   app.use((req, res, next) => {
+    if (process.env.NODE_ENV === 'production' && !req.secure) {
+      return res.status(426).json({ error: 'HTTPS is required.' })
+    }
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
     const origin = req.get('Origin')
     if (origin && !isAllowedOrigin(origin, appOrigin)) {
       return res.status(403).json({ error: 'Request origin is not allowed.' })
+    }
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      !origin
+    ) {
+      return res.status(403).json({ error: 'An allowed Origin header is required.' })
     }
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin)
@@ -338,7 +310,7 @@ export function createApp({
       res.setHeader('Vary', 'Origin')
     }
     if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
       return res.sendStatus(204)
     }
@@ -346,21 +318,20 @@ export function createApp({
   })
   app.use(express.json({ limit: '10kb' }))
 
-  const cookieOptions = `Path=/api; HttpOnly; SameSite=Strict; Max-Age=${SESSION_SECONDS}${secureCookies ? '; Secure' : ''}`
+  const cookieSameSite = secureCookies ? 'None' : 'Strict'
+  const cookieOptions = `Path=/api; HttpOnly; SameSite=${cookieSameSite}; Max-Age=${SESSION_SECONDS}${secureCookies ? '; Secure' : ''}`
   const sessionLimiter = createRateLimiter(10, 15 * 60 * 1000)
   const aiSummaryLimiter = createRateLimiter(5, 15 * 60 * 1000, (req) => req.user.id)
-  const requireAuth = (req, res, next) => {
+  const requireAuth = async (req, res, next) => {
     const token = getCookie(req, COOKIE_NAME)
-    const user = app.locals.getSessionUser(token)
+    const user = await app.locals.getSessionUser(token)
     if (!user) return res.status(401).json({ error: 'Authentication required.' })
     req.user = user
     return next()
   }
-  app.locals.getSessionUser = (token) => {
+  app.locals.getSessionUser = async (token) => {
     const userId = token && verifyToken(token, authSecret)
-    return userId && database.prepare(
-      'SELECT id, name, email, role FROM users WHERE id = ?',
-    ).get(userId)
+    return userId ? database.findUserById(userId) : null
   }
   const requireAdmin = (req, res, next) => {
     if (req.user.role !== 'admin') {
@@ -368,25 +339,22 @@ export function createApp({
     }
     return next()
   }
-  const findTaskById = database.prepare('SELECT * FROM tasks WHERE id = ?')
-  const listTasks = database.prepare('SELECT * FROM tasks ORDER BY created_at DESC, id')
-
   app.get('/api/health', (req, res) => {
     return res.json({ success: true, message: 'Pulseworks API is running.' })
   })
 
-  app.get('/api/tasks', requireAuth, (req, res) => {
-    return res.json({ tasks: listTasks.all().map(taskFromRow) })
+  app.get('/api/tasks', requireAuth, async (req, res) => {
+    return res.json({ tasks: (await database.listTasks()).map(taskFromRow) })
   })
 
-  app.get('/api/tasks/:id', requireAuth, (req, res) => {
-    const task = findTaskById.get(req.params.id)
+  app.get('/api/tasks/:id', requireAuth, async (req, res) => {
+    const task = await database.findTaskById(req.params.id)
     if (!task) return res.status(404).json({ error: 'Task not found.' })
     return res.json({ task: taskFromRow(task) })
   })
 
   app.post('/api/tasks/:id/summarize', requireAuth, aiSummaryLimiter, async (req, res) => {
-    const task = findTaskById.get(req.params.id)
+    const task = await database.findTaskById(req.params.id)
     if (!task) return res.status(404).json({ error: 'Task not found.' })
     if (!openAiApiKey) {
       return res.status(503).json({ error: 'AI summarization is not configured on this server.' })
@@ -450,23 +418,23 @@ export function createApp({
     return res.json({ summary: summary.trim() })
   })
 
-  app.post('/api/tasks', requireAuth, (req, res) => {
+  app.post('/api/tasks', requireAuth, async (req, res) => {
     const { task, error } = validateTask(req.body)
     if (error) return res.status(400).json({ error })
 
     const id = randomUUID()
-    insertTask.run(
+    await database.insertTask({
       id,
-      task.title,
-      task.description,
-      task.priority,
-      task.status,
-      task.assignee,
-      task.dueDate,
-      JSON.stringify(task.tags),
-      task.progress,
-    )
-    const savedTask = taskFromRow(findTaskById.get(id))
+      title: task.title,
+      description: task.description,
+      priority: task.priority,
+      status: task.status,
+      assignee: task.assignee,
+      due_date: task.dueDate,
+      tags: JSON.stringify(task.tags),
+      progress: task.progress,
+    })
+    const savedTask = taskFromRow(await database.findTaskById(id))
     app.locals.workspaceEvents.emit('activity:update', {
       message: `Task "${savedTask.title}" was created by ${req.user.name}`,
       timestamp: new Date().toISOString(),
@@ -474,30 +442,24 @@ export function createApp({
     return res.status(201).json({ task: savedTask })
   })
 
-  app.put('/api/tasks/:id', requireAuth, (req, res) => {
-    const existingRow = findTaskById.get(req.params.id)
+  app.put('/api/tasks/:id', requireAuth, async (req, res) => {
+    const existingRow = await database.findTaskById(req.params.id)
     if (!existingRow) return res.status(404).json({ error: 'Task not found.' })
 
     const { task, error } = validateTask(req.body, taskFromRow(existingRow))
     if (error) return res.status(400).json({ error })
 
-    database.prepare(`
-      UPDATE tasks
-      SET title = ?, description = ?, priority = ?, status = ?, assignee = ?,
-          due_date = ?, tags = ?, progress = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(
-      task.title,
-      task.description,
-      task.priority,
-      task.status,
-      task.assignee,
-      task.dueDate,
-      JSON.stringify(task.tags),
-      task.progress,
-      req.params.id,
-    )
-    const savedTask = taskFromRow(findTaskById.get(req.params.id))
+    await database.replaceTask(req.params.id, {
+      title: task.title,
+      description: task.description,
+      priority: task.priority,
+      status: task.status,
+      assignee: task.assignee,
+      due_date: task.dueDate,
+      tags: JSON.stringify(task.tags),
+      progress: task.progress,
+    })
+    const savedTask = taskFromRow(await database.findTaskById(req.params.id))
     app.locals.workspaceEvents.emit('activity:update', {
       message: `Task "${savedTask.title}" was updated by ${req.user.name}`,
       timestamp: new Date().toISOString(),
@@ -506,7 +468,7 @@ export function createApp({
   })
 
   app.delete('/api/tasks/:id', requireAuth, async (req, res) => {
-    const existingRow = findTaskById.get(req.params.id)
+    const existingRow = await database.findTaskById(req.params.id)
     if (!existingRow) return res.status(404).json({ error: 'Task not found.' })
     const task = taskFromRow(existingRow)
     const fileNames = task.attachments.map(({ url }) => url.split('/').pop())
@@ -518,7 +480,7 @@ export function createApp({
         if (error.code !== 'ENOENT') throw error
       }
     }
-    database.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id)
+    await database.removeTask(req.params.id)
     app.locals.workspaceEvents.emit('activity:update', {
       message: `Task "${task.title}" was deleted by ${req.user.name}`,
       timestamp: new Date().toISOString(),
@@ -527,7 +489,7 @@ export function createApp({
   })
 
   app.post('/api/tasks/:id/attachments', requireAuth, taskAttachmentUpload.array('attachments', 5), async (req, res) => {
-    const existingRow = findTaskById.get(req.params.id)
+    const existingRow = await database.findTaskById(req.params.id)
     if (!existingRow) return res.status(404).json({ error: 'Task not found.' })
     if (!req.files?.length) return res.status(400).json({ error: 'Select at least one image to upload.' })
 
@@ -552,8 +514,7 @@ export function createApp({
         })
       }
       const attachments = [...taskFromRow(existingRow).attachments, ...newAttachments]
-      database.prepare('UPDATE tasks SET attachments = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-        .run(JSON.stringify(attachments), req.params.id)
+      await database.setTaskAttachments(req.params.id, JSON.stringify(attachments))
       app.locals.workspaceEvents.emit('activity:update', {
         message: `Attachments were added to task "${existingRow.title}" by ${req.user.name}`,
         timestamp: new Date().toISOString(),
@@ -600,9 +561,19 @@ export function createApp({
     const passwordHash = await hashPassword(password)
     const id = randomBytes(16).toString('hex')
     try {
-      insertUser.run(id, name, email, passwordHash, 'member')
+      await database.insertUser({
+        id,
+        name,
+        email,
+        password_hash: passwordHash,
+        role: 'member',
+      })
     } catch (error) {
-      if (error.errcode === 2067 || error.code?.startsWith('ERR_SQLITE_CONSTRAINT_UNIQUE')) {
+      if (
+        error.code === 11000 ||
+        error.errcode === 2067 ||
+        error.code?.startsWith('ERR_SQLITE_CONSTRAINT_UNIQUE')
+      ) {
         return res.status(409).json({ error: 'An account with that email already exists.' })
       }
       throw error
@@ -617,7 +588,7 @@ export function createApp({
   app.post('/api/auth/login', sessionLimiter, async (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
     const password = typeof req.body?.password === 'string' ? req.body.password : ''
-    const user = findByEmail.get(email)
+    const user = await database.findUserByEmail(email)
     const valid = await verifyPassword(password, user?.password_hash)
     if (!user || !valid) {
       return res.status(401).json({ error: 'Invalid email or password.' })
@@ -630,14 +601,12 @@ export function createApp({
   app.get('/api/auth/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }))
 
   app.post('/api/auth/logout', (req, res) => {
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${secureCookies ? '; Secure' : ''}`)
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/api; HttpOnly; SameSite=${cookieSameSite}; Max-Age=0${secureCookies ? '; Secure' : ''}`)
     return res.sendStatus(204)
   })
 
-  app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
-    const users = database.prepare(
-      'SELECT id, name, email, role, created_at AS createdAt FROM users ORDER BY created_at DESC',
-    ).all()
+  app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
+    const users = await database.listUsers()
     return res.json({ users })
   })
 
@@ -660,7 +629,7 @@ export function createApp({
   return app
 }
 
-function startServer() {
+async function startServer() {
   if (process.env.NODE_ENV === 'production' && !process.env.AUTH_SECRET) {
     throw new Error('AUTH_SECRET must be configured in production.')
   }
@@ -673,7 +642,7 @@ function startServer() {
     ? { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }
     : null
   const appOrigin = process.env.APP_ORIGIN ?? 'http://localhost:5173'
-  const app = createApp({ bootstrapAdmin, appOrigin })
+  const app = await createApp({ bootstrapAdmin, appOrigin })
   if (!process.env.AUTH_SECRET) {
     console.warn('AUTH_SECRET is unset; a temporary development secret will be used.')
   }
@@ -686,8 +655,7 @@ function startServer() {
   })
   const shutdown = () => {
     io.close(() => {
-      app.locals.database.close()
-      process.exit(0)
+      Promise.resolve(app.locals.database.close()).then(() => process.exit(0))
     })
   }
   process.on('SIGINT', shutdown)

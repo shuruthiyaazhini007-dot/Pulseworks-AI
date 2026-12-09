@@ -40,13 +40,17 @@ export function initializeWorkspaceSocket(server, app, appOrigin) {
     },
   })
 
-  io.use((socket, next) => {
-    const token = getCookie(socket.handshake.headers.cookie, 'pulseworks_session')
-    const user = app.locals.getSessionUser(token)
-    if (!user) return next(new Error('Authentication required.'))
+  io.use(async (socket, next) => {
+    try {
+      const token = getCookie(socket.handshake.headers.cookie, 'pulseworks_session')
+      const user = await app.locals.getSessionUser(token)
+      if (!user) return next(new Error('Authentication required.'))
 
-    socket.data.user = { id: user.id, name: user.name, role: user.role }
-    return next()
+      socket.data.user = { id: user.id, name: user.name, role: user.role }
+      return next()
+    } catch (error) {
+      return next(error)
+    }
   })
 
   io.on('connection', (socket) => {

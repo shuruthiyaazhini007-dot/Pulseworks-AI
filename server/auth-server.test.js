@@ -11,7 +11,7 @@ const runningServers = []
 
 async function startTestServer(options = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'pulseworks-auth-test-'))
-  const app = createApp({
+  const app = await createApp({
     databasePath: join(directory, 'users.sqlite'),
     authSecret: 'test-secret-with-more-than-thirty-two-characters',
     appOrigin: ORIGIN,
@@ -53,7 +53,7 @@ afterEach(async () => {
     await new Promise((resolve, reject) => {
       instance.server.close((error) => (error ? reject(error) : resolve()))
     })
-    instance.app.locals.database.close()
+    await instance.app.locals.database.close()
     rmSync(instance.directory, { recursive: true, force: true })
   }
 })
@@ -98,6 +98,17 @@ test('registration creates a member and members cannot access admin data', async
   assert.equal(alternateVitePort.status, 200)
   assert.equal(alternateVitePort.headers.get('access-control-allow-origin'), 'http://localhost:5174')
 
+  const taskCorsPreflight = await request(instance, '/api/tasks', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: ORIGIN,
+      'Access-Control-Request-Method': 'DELETE',
+    },
+  })
+  assert.equal(taskCorsPreflight.status, 204)
+  assert.match(taskCorsPreflight.headers.get('access-control-allow-methods'), /PUT/)
+  assert.match(taskCorsPreflight.headers.get('access-control-allow-methods'), /DELETE/)
+
   const duplicate = await request(instance, '/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -137,6 +148,24 @@ test('bootstrap administrator can sign in and access admin data', async () => {
     body: JSON.stringify({ email: 'admin@example.com', password: 'wrong-password' }),
   })
   assert.equal(badLogin.status, 401)
+})
+
+test('secure cross-origin deployments can issue secure SameSite=None session cookies', async () => {
+  const appOrigin = 'https://app.example.com'
+  const instance = await startTestServer({ secureCookies: true, appOrigin })
+  const registration = await request(instance, '/api/auth/register', {
+    method: 'POST',
+    headers: { Origin: appOrigin },
+    body: JSON.stringify({
+      name: 'Secure Cookie',
+      email: 'secure-cookie@example.com',
+      password: 'a-secure-password',
+    }),
+  })
+
+  assert.equal(registration.status, 201)
+  assert.match(registration.headers.get('set-cookie'), /SameSite=None/)
+  assert.match(registration.headers.get('set-cookie'), /;\s*Secure(?:;|$)/)
 })
 
 test('authenticated members can create, update, filter, and delete persisted tasks', async () => {

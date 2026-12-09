@@ -29,16 +29,52 @@ Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the server environment to create or
 promote the initial administrator; the password must be at least 12 characters.
 Public registration always assigns the `member` role.
 
-Authentication uses a signed JWT in an HttpOnly, SameSite=Strict cookie. The
-browser never reads or stores the token. Set `APP_ORIGIN` to the exact frontend
-origin when deploying. Production deployments must configure `AUTH_SECRET` and
-use HTTPS so the session cookie is Secure.
+Authentication uses a signed JWT in an HttpOnly cookie. The browser never
+reads or stores the token. Local development uses SameSite=Strict; production
+uses Secure SameSite=None cookies for the cross-origin frontend/API and requires
+an exact `APP_ORIGIN` allowlist.
 
 The Workspace Live page uses the authenticated Socket.IO connection at
 `/api/socket.io` for workspace chat and task activity updates. Chat messages are
 ephemeral and are delivered to currently connected members. The dashboard also
 includes sample project cards and an activity preview; these previews are not
 stored workspace records.
+
+## Deploy (Vercel + Render + MongoDB Atlas)
+
+The checked-in `vercel.json` configures the Vite build, SPA fallback, and browser
+security headers. `render.yaml` defines the Node API service. In production the
+API requires `MONGODB_URI`, an HTTPS `APP_ORIGIN`, and `AUTH_SECRET`; it refuses
+plain HTTP requests, enables secure cross-site cookies, and only allows the
+configured frontend origin. Unsafe API requests without an `Origin` header are
+rejected to protect those cookies from CSRF.
+
+1. Create a MongoDB Atlas database and a dedicated database user. Add the
+   Render service's outbound IPs to Atlas Network Access (or, on plans without
+   fixed outbound IPs, allow `0.0.0.0/0` and rely on a strong, least-privilege
+   database user). Copy the Atlas connection string; do not commit it.
+2. Deploy the project to Render from its Blueprint using `render.yaml`. Set
+   `MONGODB_URI` to the Atlas connection string and `APP_ORIGIN` to the final
+   HTTPS Vercel site origin (for example `https://your-app.vercel.app`, with no
+   trailing slash or path). Render generates `AUTH_SECRET`.
+3. Create the Vercel project using this directory as its project root. Add the
+   production environment variable
+   `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api`, then
+   deploy. The frontend build fails if the production API URL is not HTTPS.
+4. Confirm Render's `APP_ORIGIN` exactly matches the deployed Vercel origin.
+   If Vercel assigned a different production domain, update the Render variable
+   and redeploy. Vercel preview URLs are intentionally not allowed by the
+   production CORS policy; use a fixed custom app domain if previews need API
+   access. Using custom frontend and API subdomains under one domain is
+   recommended for browsers that block third-party cookies.
+5. Verify `https://<your-render-service>.onrender.com/api/health`, then sign
+   in and test task CRUD plus Workspace Live on the Vercel HTTPS URL.
+
+Users and tasks are stored in Atlas when `MONGODB_URI` is set. Existing local
+SQLite data is not automatically migrated. Task attachment files still use the
+API instance's local filesystem and can be lost when Render restarts or
+redeploys; use persistent object storage before relying on uploads in
+production.
 
 ## Validation
 

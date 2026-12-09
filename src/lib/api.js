@@ -1,7 +1,13 @@
 import axios from 'axios'
 
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api'
+
+if (import.meta.env.PROD && new URL(API_BASE_URL).protocol !== 'https:') {
+  throw new Error('VITE_API_BASE_URL must use HTTPS in production.')
+}
+
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api',
+  baseURL: API_BASE_URL,
   timeout: 10_000,
   headers: { 'Content-Type': 'application/json' },
   withCredentials: true,
@@ -52,7 +58,7 @@ export async function uploadTaskAttachments(id, files) {
 }
 
 export function getApiAssetUrl(path) {
-  const baseURL = new URL(apiClient.defaults.baseURL ?? 'http://localhost:3000/api', window.location.origin)
+  const baseURL = new URL(apiClient.defaults.baseURL ?? API_BASE_URL, window.location.origin)
   return new URL(path, baseURL).toString()
 }
 

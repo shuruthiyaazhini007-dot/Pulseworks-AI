@@ -50,7 +50,7 @@ function createClient(url, cookie) {
 
 test('workspace sockets authenticate users and broadcast chat between two email accounts', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'pulseworks-live-test-'))
-  const app = createApp({
+  const app = await createApp({
     databasePath: join(directory, 'users.sqlite'),
     authSecret: AUTH_SECRET,
     appOrigin: ORIGIN,
@@ -102,7 +102,7 @@ test('workspace sockets authenticate users and broadcast chat between two email 
   } finally {
     clients.forEach((client) => client.disconnect())
     await new Promise((resolve) => io.close(resolve))
-    app.locals.database.close()
+    await app.locals.database.close()
     rmSync(directory, { recursive: true, force: true })
   }
 })

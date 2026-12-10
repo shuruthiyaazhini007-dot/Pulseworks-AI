@@ -52,8 +52,9 @@ SameSite=Strict; production uses Secure SameSite=None cookies and an exact
 ## Deploy frontend and backend together on Vercel
 
 Create one Vercel project using the **repository root** as its Root Directory.
-The root `vercel.json` builds `frontend/` as static output and routes `/api/*`
-to the Node.js function in `api/[...path].js`.
+The root `vercel.json` selects Vercel's **Other** framework preset, builds
+`frontend/` as static output, and routes `/api/*` to the Node.js function in
+`api/[...path].js`.
 
 Create a MongoDB Atlas database, then configure these Vercel environment
 variables:

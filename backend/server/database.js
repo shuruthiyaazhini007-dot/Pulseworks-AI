@@ -1,7 +1,19 @@
 import { chmodSync, mkdirSync } from 'node:fs'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { MongoClient } from 'mongodb'
+import { GridFSBucket, MongoClient } from 'mongodb'
+
+const ATTACHMENT_MIME_TYPES = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+}
+
+function mimeTypeFromFileName(fileName) {
+  return ATTACHMENT_MIME_TYPES[fileName.split('.').pop()] ?? 'application/octet-stream'
+}
 
 function createSqliteDatabase(databasePath) {
   const resolvedPath = resolve(databasePath)
@@ -46,6 +58,29 @@ function createSqliteDatabase(databasePath) {
   const taskById = database.prepare('SELECT * FROM tasks WHERE id = ?')
   return {
     uploadsDirectory,
+    saveAttachment: (fileName, buffer) => writeFile(
+      resolve(uploadsDirectory, fileName),
+      buffer,
+      { flag: 'wx', mode: 0o600 },
+    ),
+    getAttachment: async (fileName) => {
+      try {
+        return {
+          buffer: await readFile(resolve(uploadsDirectory, fileName)),
+          mimeType: mimeTypeFromFileName(fileName),
+        }
+      } catch (error) {
+        if (error.code === 'ENOENT') return null
+        throw error
+      }
+    },
+    removeAttachment: async (fileName) => {
+      try {
+        await unlink(resolve(uploadsDirectory, fileName))
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    },
     close: () => database.close(),
     findUserByEmail: (email) => userByEmail.get(email),
     findUserById: (id) => database.prepare('SELECT id, name, email, role FROM users WHERE id = ?').get(id),
@@ -88,11 +123,8 @@ async function createMongoDatabase(uri, databaseName) {
   let users
   let tasks
   let metadata
-  let uploadsDirectory
   try {
     await client.connect()
-    uploadsDirectory = resolve('server/data/uploads')
-    mkdirSync(uploadsDirectory, { recursive: true })
     database = client.db(databaseName)
     users = database.collection('users')
     tasks = database.collection('tasks')
@@ -104,8 +136,30 @@ async function createMongoDatabase(uri, databaseName) {
     throw error
   }
 
+  const attachmentBucket = new GridFSBucket(database, { bucketName: 'task_attachments' })
   return {
-    uploadsDirectory,
+    saveAttachment: (fileName, buffer, mimeType) => new Promise((resolveUpload, rejectUpload) => {
+      const upload = attachmentBucket.openUploadStream(fileName, { metadata: { mimeType } })
+      upload.once('error', rejectUpload)
+      upload.once('finish', resolveUpload)
+      upload.end(buffer)
+    }),
+    getAttachment: async (fileName) => {
+      const [file] = await attachmentBucket.find({ filename: fileName }).limit(1).toArray()
+      if (!file) return null
+      const chunks = []
+      for await (const chunk of attachmentBucket.openDownloadStream(file._id)) {
+        chunks.push(chunk)
+      }
+      return {
+        buffer: Buffer.concat(chunks),
+        mimeType: file.metadata?.mimeType ?? mimeTypeFromFileName(fileName),
+      }
+    },
+    removeAttachment: async (fileName) => {
+      const files = await attachmentBucket.find({ filename: fileName }).toArray()
+      await Promise.all(files.map((file) => attachmentBucket.delete(file._id)))
+    },
     close: () => client.close(),
     findUserByEmail: (email) => users.findOne({ email }),
     findUserById: (id) => users.findOne({ id }, { projection: { _id: 0, id: 1, name: 1, email: 1, role: 1 } }),

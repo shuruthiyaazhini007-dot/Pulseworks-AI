@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback, scryptSync, createHmac, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -243,7 +242,6 @@ export async function createApp({
   }
 
   const database = await connectDatabase({ databasePath, mongoUri, databaseName })
-  const uploadsDirectory = database.uploadsDirectory
   const seededTasks = await database.hasSeededTasks()
   if (seedDemoTasks && !seededTasks) {
     const taskCount = await database.countTasks()
@@ -474,11 +472,7 @@ export async function createApp({
     const fileNames = task.attachments.map(({ url }) => url.split('/').pop())
     for (const fileName of fileNames) {
       if (!/^[\da-f-]{36}\.(jpg|png|webp|gif)$/.test(fileName)) continue
-      try {
-        await unlink(resolve(uploadsDirectory, fileName))
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error
-      }
+      await database.removeAttachment(fileName)
     }
     await database.removeTask(req.params.id)
     app.locals.workspaceEvents.emit('activity:update', {
@@ -498,14 +492,13 @@ export async function createApp({
       return res.status(400).json({ error: 'One or more files are not valid supported images.' })
     }
 
-    const savedPaths = []
+    const savedFileNames = []
     try {
       const newAttachments = []
       for (const [index, file] of req.files.entries()) {
         const fileName = `${randomUUID()}${formats[index].extension}`
-        const filePath = resolve(uploadsDirectory, fileName)
-        await writeFile(filePath, file.buffer, { flag: 'wx', mode: 0o600 })
-        savedPaths.push(filePath)
+        await database.saveAttachment(fileName, file.buffer, file.mimetype)
+        savedFileNames.push(fileName)
         newAttachments.push({
           name: file.originalname.slice(0, 180),
           url: `/api/uploads/${fileName}`,
@@ -521,9 +514,9 @@ export async function createApp({
       })
       return res.status(201).json({ attachments })
     } catch (error) {
-      await Promise.all(savedPaths.map(async (filePath) => {
+      await Promise.all(savedFileNames.map(async (fileName) => {
         try {
-          await unlink(filePath)
+          await database.removeAttachment(fileName)
         } catch (cleanupError) {
           if (cleanupError.code !== 'ENOENT') console.error('Attachment cleanup failed:', cleanupError)
         }
@@ -532,15 +525,18 @@ export async function createApp({
     }
   })
 
-  app.get('/api/uploads/:fileName', requireAuth, (req, res, next) => {
+  app.get('/api/uploads/:fileName', requireAuth, async (req, res, next) => {
     if (!/^[\da-f-]{36}\.(jpg|png|webp|gif)$/.test(req.params.fileName)) {
       return res.status(404).json({ error: 'Attachment not found.' })
     }
-    return res.sendFile(req.params.fileName, { root: uploadsDirectory }, (error) => {
-      if (!error || res.headersSent) return
-      if (error.code === 'ENOENT') return res.status(404).json({ error: 'Attachment not found.' })
+    try {
+      const attachment = await database.getAttachment(req.params.fileName)
+      if (!attachment) return res.status(404).json({ error: 'Attachment not found.' })
+      res.setHeader('Content-Type', attachment.mimeType)
+      return res.send(attachment.buffer)
+    } catch (error) {
       return next(error)
-    })
+    }
   })
 
   app.post('/api/auth/register', sessionLimiter, async (req, res) => {
@@ -629,9 +625,12 @@ export async function createApp({
   return app
 }
 
-async function startServer() {
+export async function createConfiguredApp() {
   if (process.env.NODE_ENV === 'production' && !process.env.AUTH_SECRET) {
     throw new Error('AUTH_SECRET must be configured in production.')
+  }
+  if (process.env.NODE_ENV === 'production' && !process.env.APP_ORIGIN) {
+    throw new Error('APP_ORIGIN must be configured in production.')
   }
   const hasAdminEmail = Boolean(process.env.ADMIN_EMAIL)
   const hasAdminPassword = Boolean(process.env.ADMIN_PASSWORD)
@@ -646,6 +645,11 @@ async function startServer() {
   if (!process.env.AUTH_SECRET) {
     console.warn('AUTH_SECRET is unset; a temporary development secret will be used.')
   }
+  return { app, appOrigin }
+}
+
+async function startServer() {
+  const { app, appOrigin } = await createConfiguredApp()
   const port = Number(process.env.PORT ?? 3000)
   const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1')
   const server = createServer(app)

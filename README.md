@@ -1,114 +1,89 @@
 # PulseWorks AI
 
-The application is split into two standalone projects:
+The project keeps its code separated into two workspaces:
 
-- `frontend/` contains the React/Vite user interface.
-- `backend/` contains the Express API, Socket.IO server, database code, and API tests.
+- `frontend/`: React/Vite user interface.
+- `backend/`: Express API, database adapter, Socket.IO server, and API tests.
+- `api/`: Vercel Function entry point that serves the backend.
 
 ## Run locally
 
-Requires Node.js 22.13 or newer. Copy `backend/.env.example` to
-`backend/.env`, set a unique `AUTH_SECRET` (at least 32 characters), and copy
-`frontend/.env.example` to `frontend/.env`. Then start the frontend and backend
-in separate terminals.
-
-Backend terminal:
+Requires Node.js 22.13 or newer. Install dependencies from the repository root:
 
 ```sh
-cd backend
 npm install
-npm run dev:api
 ```
 
-Frontend terminal:
+Copy `backend/.env.example` to `backend/.env` and set a unique `AUTH_SECRET`
+(at least 32 characters). Copy `frontend/.env.example` to `frontend/.env` for
+local development.
+
+Start the backend in one terminal:
 
 ```sh
-cd frontend
-npm install
-npm run dev
+npm run dev:backend
 ```
 
-The frontend is available at `http://localhost:5173`; the API listens on
-`http://localhost:3000`. Vite proxies local `/api` requests and Socket.IO
-connections to the backend. To point the frontend directly to another API,
-set `VITE_API_BASE_URL` in `frontend/.env`.
+Start the frontend in another terminal:
 
-To enable AI task summaries, set `OPENAI_API_KEY` in `backend/.env`.
-`OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`. The authenticated
-`POST /api/tasks/:id/summarize` route proxies task details to OpenAI without
-exposing the key to the browser and allows up to five summaries per user every
-15 minutes.
+```sh
+npm run dev:frontend
+```
 
-The API stores users and workspace tasks in
-`backend/server/data/pulseworks.sqlite` by default. In development, the sample
-tasks are loaded once into an empty database. Authenticated members can create,
-edit, update status, delete, filter, and attach images to tasks. Attachments are
-stored in `backend/server/data/uploads`; uploads accept up to five JPEG, PNG,
-WEBP, or GIF files at 5 MB each and require authentication to retrieve.
+The frontend is available at `http://localhost:5173` and the API at
+`http://localhost:3000`. Vite proxies local API and WebSocket requests to the
+backend. For local development, set `VITE_API_BASE_URL=http://localhost:3000/api`
+in `frontend/.env`.
 
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the backend environment to create or
-promote the initial administrator; the password must be at least 12 characters.
-Public registration always assigns the `member` role.
+The API uses SQLite locally at `backend/server/data/pulseworks.sqlite` unless
+`MONGODB_URI` is configured. MongoDB deployments store uploaded task
+attachments in GridFS. AI task summaries are optional; set `OPENAI_API_KEY` in
+`backend/.env`. `OPENAI_MODEL` defaults to `gpt-4o-mini`. The key stays on the
+server and is never included in the frontend bundle.
 
-Authentication uses a signed JWT in an HttpOnly cookie. The browser never
-reads or stores the token. Local development uses SameSite=Strict; production
-uses Secure SameSite=None cookies for the cross-origin frontend/API and requires
-an exact `APP_ORIGIN` allowlist.
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the backend environment to bootstrap
+an administrator. The password must be at least 12 characters; public
+registration always assigns the `member` role.
 
-The Workspace Live page uses the authenticated Socket.IO connection at
-`/api/socket.io` for workspace chat and task activity updates. Chat messages are
-ephemeral and are delivered to currently connected members. The dashboard also
-includes sample project cards and an activity preview; these previews are not
-stored workspace records.
+Authentication uses a signed JWT in an HttpOnly cookie. Local development uses
+SameSite=Strict; production uses Secure SameSite=None cookies and an exact
+`APP_ORIGIN` allowlist.
 
-## Deploy (Vercel + Render + MongoDB Atlas)
+## Deploy frontend and backend together on Vercel
 
-The root `vercel.json` builds the frontend from `frontend/` and configures the
-SPA fallback and browser security headers. `render.yaml` sets the API service
-root to `backend/`. In production the API requires `MONGODB_URI`, an HTTPS
-`APP_ORIGIN`, and `AUTH_SECRET`; it refuses plain HTTP requests, enables secure
-cross-site cookies, and only allows the configured frontend origin. Unsafe API
-requests without an `Origin` header are rejected to protect those cookies from
-CSRF.
+Create one Vercel project using the **repository root** as its Root Directory.
+The root `vercel.json` builds `frontend/` as static output and routes `/api/*`
+to the Node.js function in `api/[...path].js`.
 
-1. Create a MongoDB Atlas database and a dedicated database user. Add the
-   Render service's outbound IPs to Atlas Network Access (or, on plans without
-   fixed outbound IPs, allow `0.0.0.0/0` and rely on a strong, least-privilege
-   database user). Copy the Atlas connection string; do not commit it.
-2. Deploy the project to Render from its Blueprint using `render.yaml`. Set
-   `MONGODB_URI` to the Atlas connection string and `APP_ORIGIN` to the final
-   HTTPS Vercel site origin (for example `https://your-app.vercel.app`, with no
-   trailing slash or path). Render generates `AUTH_SECRET`.
-3. Deploy the project to Vercel from the repository root. Add the production
-   environment variable
-   `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api`, then
-   deploy.
-4. Confirm Render's `APP_ORIGIN` exactly matches the deployed Vercel origin.
-   If Vercel assigned a different production domain, update the Render variable
-   and redeploy. Vercel preview URLs are intentionally not allowed by the
-   production CORS policy; use a fixed custom app domain if previews need API
-   access. Using custom frontend and API subdomains under one domain is
-   recommended for browsers that block third-party cookies.
-5. Verify `https://<your-render-service>.onrender.com/api/health`, then sign
-   in and test task CRUD plus Workspace Live on the Vercel HTTPS URL.
+Create a MongoDB Atlas database, then configure these Vercel environment
+variables:
 
-Users and tasks are stored in Atlas when `MONGODB_URI` is set. Existing local
-SQLite data is not automatically migrated. Task attachment files still use the
-API instance's local filesystem and can be lost when Render restarts or
-redeploys; use persistent object storage before relying on uploads in
-production.
+- `MONGODB_URI`: Atlas connection string.
+- `MONGODB_DATABASE`: database name, for example `pulseworks`.
+- `AUTH_SECRET`: unique secret of at least 32 characters.
+- `APP_ORIGIN`: exact deployed HTTPS site origin, with no trailing slash or path
+  (for example `https://your-app.vercel.app`).
+- `VITE_API_BASE_URL`: `/api` (or leave unset; `/api` is the default).
+- `OPENAI_API_KEY`: optional; required only for task summaries.
+- `OPENAI_MODEL`: optional; defaults to `gpt-4o-mini`.
+
+Vercel WebSocket support requires Fluid Compute. Enable it in the project's
+Function settings if it is not already enabled. The Socket.IO client uses
+WebSocket transport for Vercel. Workspace chat remains in-memory and
+ephemeral; without a shared adapter, broadcasts between clients routed to
+different function instances are not guaranteed. Add a shared Redis adapter
+before relying on chat across multiple instances.
+
+Vercel preview URLs have different origins. Configure the matching
+`APP_ORIGIN` for a preview environment if you need authenticated API access
+from previews; production should use the exact production domain.
 
 ## Validation
 
-Run frontend checks from `frontend/`:
+From the repository root:
 
 ```sh
 npm run build
 npm run lint
-```
-
-Run backend tests from `backend/`:
-
-```sh
 npm test
 ```

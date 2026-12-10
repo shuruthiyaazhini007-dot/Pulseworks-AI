@@ -1,0 +1,33 @@
+{
+  "name": "pulseworks-backend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev:api": "node --env-file-if-exists=.env --watch server/auth-server.js",
+    "start:api": "node --env-file-if-exists=.env server/auth-server.js",
+    "test:socket": "node --test server/workspace-socket.test.js",
+    "test:api": "node --test server/auth-server.test.js server/workspace-socket.test.js",
+    "test:jest": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
+    "test": "npm run test:api && npm run test:jest"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "mongodb": "^7.10.0",
+    "multer": "^2.5.0",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "jest": "^30.4.2",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
+  },
+  "overrides": {
+    "ws": "^8.23.0",
+    "glob": "15.0.2",
+    "minimatch": "11.0.11"
+  }
+}

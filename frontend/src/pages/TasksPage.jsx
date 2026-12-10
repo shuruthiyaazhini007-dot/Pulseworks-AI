@@ -1,5 +1,5 @@
 import { Filter, Plus, Search } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import TaskCard from '@/components/TaskCard'
 import TaskCreationForm from '@/components/TaskCreationForm'
 import { Button } from '@/components/ui/Button'
@@ -15,12 +15,26 @@ const STATUS_COLS = [
 
 const PRIORITIES = ['all', 'critical', 'high', 'medium', 'low']
 
-export default function TasksPage({ tasks, loading, onSaveTask, onDeleteTask, onStatusChange }) {
+export default function TasksPage({
+  tasks,
+  loading,
+  openCreateForm,
+  onCreateFormOpened,
+  onSaveTask,
+  onDeleteTask,
+  onStatusChange,
+}) {
   const [showForm, setShowForm]     = useState(false)
   const [search, setSearch]         = useState('')
   const [filterPriority, setFilter] = useState('all')
   const [filterStatus, setFilterStatus] = useState('all')
   const [editingTask, setEditingTask] = useState(null)
+
+  useEffect(() => {
+    if (!openCreateForm) return
+    setShowForm(true)
+    onCreateFormOpened()
+  }, [openCreateForm, onCreateFormOpened])
 
   async function handleSave(data, files) {
     try {

@@ -26,6 +26,7 @@ export default function App() {
   const [tasksLoading, setTasksLoading] = useState(false)
   const [taskError, setTaskError] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [openCreateForm, setOpenCreateForm] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -138,6 +139,11 @@ export default function App() {
     }
   }
 
+  function handleCreateNew() {
+    setPage('tasks')
+    setOpenCreateForm(true)
+  }
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-100 text-sm text-gray-500">
@@ -178,11 +184,13 @@ export default function App() {
               {taskError}
             </p>
           )}
-          {page === 'dashboard' && <DashboardPage tasks={tasks} />}
+          {page === 'dashboard' && <DashboardPage tasks={tasks} onCreateNew={handleCreateNew} />}
           {page === 'tasks'     && (
             <TasksPage
               tasks={tasks}
               loading={tasksLoading}
+              openCreateForm={openCreateForm}
+              onCreateFormOpened={() => setOpenCreateForm(false)}
               onSaveTask={handleSaveTask}
               onDeleteTask={handleDeleteTask}
               onStatusChange={handleStatusChange}

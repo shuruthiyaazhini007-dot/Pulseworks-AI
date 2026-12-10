@@ -1,7 +1,40 @@
-import { AlertCircle, CheckCircle2, Clock, TrendingUp, Users, Zap } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Clock, FolderKanban, ListTodo, Plus, TrendingUp, Users, Zap } from 'lucide-react'
+import WorkspaceStatCard from '@/components/StatCard'
 import TaskCard from '@/components/TaskCard'
+import ActivityFeed from '@/components/ActivityFeed'
+import ProjectCard from '@/components/ProjectCard'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { MOCK_TEAM } from '@/lib/mock-data'
+
+const SAMPLE_PROJECTS = [
+  {
+    name: 'PulseWorks AI',
+    description: 'Secure enterprise workspace and collaboration platform.',
+    progress: 45,
+    status: 'In Progress',
+    dueDate: 'Dec 10, 2026',
+    members: ['Sowmya', 'Alex', 'Maya'],
+    color: 'bg-blue-100',
+  },
+  {
+    name: 'AI Document Intelligence',
+    description: 'Intelligent document analysis and knowledge retrieval.',
+    progress: 25,
+    status: 'Planning',
+    dueDate: 'Dec 20, 2026',
+    members: ['Sowmya', 'Ryan'],
+    color: 'bg-violet-100',
+  },
+  {
+    name: 'Team Collaboration Hub',
+    description: 'Real-time communication and project coordination.',
+    progress: 100,
+    status: 'Completed',
+    dueDate: 'Nov 20, 2026',
+    members: ['Maya', 'Alex', 'Ryan'],
+    color: 'bg-emerald-100',
+  },
+]
 
 function StatCard({ label, value, icon: Icon, delta, color }) {
   return (
@@ -22,30 +55,88 @@ function StatCard({ label, value, icon: Icon, delta, color }) {
   )
 }
 
-export default function DashboardPage({ tasks }) {
+export default function DashboardPage({ tasks, onCreateNew }) {
   const done       = tasks.filter((t) => t.status === 'done').length
   const inProgress = tasks.filter((t) => t.status === 'in-progress').length
   const overdue    = tasks.filter((t) => t.status !== 'done' && new Date(t.dueDate) < new Date()).length
   const critical   = tasks.filter((t) => t.priority === 'critical').length
+  const activeTasks = tasks.length - done
+  const taskAssignees = new Set(tasks.map((task) => task.assignee)).size
 
   const recentTasks = [...tasks]
     .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate))
     .slice(0, 4)
 
+  const formattedDate = new Intl.DateTimeFormat('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date())
+  const overviewStats = [
+    { title: 'Total Projects', value: SAMPLE_PROJECTS.length, description: 'Sample project cards', icon: FolderKanban, iconColor: 'text-blue-600', iconBackground: 'bg-blue-50' },
+    { title: 'Active Tasks', value: activeTasks, description: 'Tasks not marked done', icon: ListTodo, iconColor: 'text-violet-600', iconBackground: 'bg-violet-50' },
+    { title: 'Completed Tasks', value: done, description: 'Tasks marked done', icon: CheckCircle2, iconColor: 'text-emerald-600', iconBackground: 'bg-emerald-50' },
+    { title: 'Team Members', value: taskAssignees, description: 'Unique task assignees', icon: Users, iconColor: 'text-amber-600', iconBackground: 'bg-amber-50' },
+  ]
+
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
-      <div>
-        <h1 className="text-xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-sm text-gray-500 mt-0.5">Welcome back — here's what's happening today.</p>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-sm text-gray-500">{formattedDate}</p>
+          <h1 className="mt-1 text-xl font-bold text-gray-900">Welcome to PulseWorks AI</h1>
+          <p className="mt-0.5 text-sm text-gray-500">Here's what's happening across your workspace.</p>
+        </div>
+        <button
+          type="button"
+          onClick={onCreateNew}
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+        >
+          <Plus className="h-4 w-4" />
+          Create New
+        </button>
       </div>
 
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-gray-800">Workspace Overview</h2>
+          <span className="text-xs text-gray-400">Project cards use sample data</span>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {overviewStats.map((stat) => <WorkspaceStatCard key={stat.title} {...stat} />)}
+        </div>
+      </section>
+
       {/* Stat cards */}
+      <section>
+      <h2 className="mb-3 text-sm font-semibold text-gray-800">Task Health</h2>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Completed"   value={done}       icon={CheckCircle2} delta="+2 this week" color="bg-emerald-500" />
         <StatCard label="In Progress" value={inProgress} icon={Clock}                             color="bg-blue-500"    />
         <StatCard label="Overdue"     value={overdue}    icon={AlertCircle}                        color="bg-red-500"     />
         <StatCard label="Critical"    value={critical}   icon={Zap}                                color="bg-orange-500"  />
+      </div>
+      </section>
+
+      {/* Project overview */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <section className="xl:col-span-2">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-gray-800">Recent Projects</h2>
+              <p className="mt-0.5 text-xs text-gray-500">Sample project cards from the workspace preview</p>
+            </div>
+            <span className="text-xs text-gray-400">Preview data</span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {SAMPLE_PROJECTS.map((project) => (
+              <ProjectCard key={project.name} {...project} />
+            ))}
+          </div>
+        </section>
+        <ActivityFeed />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

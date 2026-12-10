@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import express from 'express'
 import multer from 'multer'
-import { MOCK_TASKS } from '../src/lib/mock-data.js'
+import { MOCK_TASKS } from './seed-data.js'
 import { connectDatabase } from './database.js'
 import { initializeWorkspaceSocket } from './workspace-socket.js'
 

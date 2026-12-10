@@ -1,8 +1,11 @@
 import axios from 'axios'
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api'
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
-if (import.meta.env.PROD && new URL(API_BASE_URL).protocol !== 'https:') {
+if (
+  import.meta.env.PROD &&
+  new URL(API_BASE_URL, window.location.origin).protocol !== 'https:'
+) {
   throw new Error('VITE_API_BASE_URL must use HTTPS in production.')
 }
 
@@ -41,7 +44,6 @@ export async function updateTask(id, changes) {
   const { data } = await apiClient.put(`/tasks/${encodeURIComponent(id)}`, changes)
   return data.task
 }
-
 export async function deleteTask(id) {
   await apiClient.delete(`/tasks/${encodeURIComponent(id)}`)
 }
